@@ -1,6 +1,7 @@
 from collections import deque
 import random
 from font_data import FONT_DATA
+import time
 
 class Chip8:
     def __init__(self):
@@ -8,12 +9,15 @@ class Chip8:
         self.V = [0]*16
         self.I = 0
         self.pc = 0x200
+        self.rom_start = 0x200
         self.stack = deque()
         self.display = [[0]* 64 for _ in range(32)]
         self.keys = [0] * 16
         self.delay_timer = 0
         self.sound_timer = 0
+        self.rom_len = 0
         self.load_font()
+        
 
     def load_font(self):
         address = 0x50
@@ -21,8 +25,20 @@ class Chip8:
             self.memory[address] = font
             address+=1
 
+    def load_rom_file(self,file_name):
+        with open(file_name,"rb") as file:
+            binary_data = file.read()
+
+        idx = self.rom_start
+        self.rom_len = len(binary_data)
+        for data in binary_data:
+            self.memory[idx] = data
+            idx+=1
+
     def fetch(self):
+        #data == opcode
         data = (self.memory[self.pc]<<8) | self.memory[self.pc+1]
+        #print(hex(self.pc),hex(data))
         self.pc+=2
         return data
 
@@ -35,6 +51,13 @@ class Chip8:
         NNN = (data)&0xFFF
  
         return instruction, X, NN, NNN, Y, N
+
+    def update_timer(self):
+        if self.sound_timer>0:
+            self.sound_timer-=1
+
+        if self.delay_timer>0:
+            self.delay_timer-=1
 
     def execute(self):
         data = self.fetch()
@@ -79,19 +102,19 @@ class Chip8:
             self.display = [[0] * 64 for _ in range(32)]
 
         elif instruction == 0x8:
-            if N == 0:
+            if N == 0x0:
                 self.V[X] = self.V[Y]
 
-            elif N == 1:
+            elif N == 0x1:
                 self.V[X] = self.V[X] | self.V[Y]
 
-            elif N == 2:
+            elif N == 0x2:
                 self.V[X] = self.V[X] & self.V[Y]
 
-            elif N == 3:
+            elif N == 0x3:
                 self.V[X] = self.V[X] ^ self.V[Y]
 
-            elif N == 4:
+            elif N == 0x4:
                 total = self.V[X] + self.V[Y]
                 if total > 0xFF:
                     self.V[0xF] = 1
@@ -100,7 +123,7 @@ class Chip8:
 
                 self.V[X] = total & 0xFF
 
-            elif N == 5:
+            elif N == 0x5:
                 total = self.V[X] - self.V[Y]
                 if total< 0x0:
                     self.V[0xF] = 0
@@ -109,11 +132,11 @@ class Chip8:
 
                 self.V[X] = total & 0xFF
 
-            elif N == 6:
+            elif N == 0x6:
                 self.V[0xF] = self.V[X] & 0x1
                 self.V[X] = self.V[X] >> 1
 
-            elif N == 7:
+            elif N == 0x7:
                 total = self.V[Y] - self.V[X]
                 if total< 0x0:
                     self.V[0xF] = 0
@@ -205,12 +228,22 @@ class Chip8:
                     self.pc-=2
 
 
-
 c = Chip8()
-c.display[1][1]=1
-print(c.display)
-c.memory[0x200] = 0x00
-c.memory[0x201] = 0xE0
-c.execute()
-print(c.display)
-print(hex(c.pc))
+c.load_rom_file("flightrunner.ch8")
+
+start_time_timer = time.perf_counter()
+start_time_cpu = time.perf_counter()
+FRAME_RATE = 1.0/60.0
+CPU_RATE = 1.0/700.0
+while True:
+    current_time_cpu = time.perf_counter()
+    if current_time_cpu - start_time_cpu>=CPU_RATE:
+        c.execute()
+        start_time_cpu+=CPU_RATE
+    current_time_timer = time.perf_counter()
+    if current_time_timer - start_time_timer >= FRAME_RATE:
+        print("BEFORE:", c.delay_timer)
+        c.update_timer()
+        print("AFTER:", c.delay_timer)
+        start_time_timer += FRAME_RATE
+
