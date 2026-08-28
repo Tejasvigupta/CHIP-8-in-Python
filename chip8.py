@@ -233,17 +233,18 @@ c.load_rom_file("flightrunner.ch8")
 
 start_time_timer = time.perf_counter()
 start_time_cpu = time.perf_counter()
-FRAME_RATE = 1.0/60.0
-CPU_RATE = 1.0/700.0
+FRAME_RATE = 1.0 / 60.0
+CPU_RATE = 1.0 / 700.0
+
 while True:
-    current_time_cpu = time.perf_counter()
-    if current_time_cpu - start_time_cpu>=CPU_RATE:
+    now = time.perf_counter()
+    
+    if now - start_time_cpu >= CPU_RATE:
         c.execute()
-        start_time_cpu+=CPU_RATE
-    current_time_timer = time.perf_counter()
-    if current_time_timer - start_time_timer >= FRAME_RATE:
-        print("BEFORE:", c.delay_timer)
+        start_time_cpu += CPU_RATE
+        
+    if now - start_time_timer >= FRAME_RATE:
         c.update_timer()
-        print("AFTER:", c.delay_timer)
         start_time_timer += FRAME_RATE
+
 
