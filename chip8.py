@@ -1,26 +1,35 @@
 from collections import deque
 import random
 from font_data import FONT_DATA
-import time
+import logging
+from typing import Optional
+
+logger = logging.getLogger(__name__)
+
+MEMORY_SIZE = 4096
+ROM_START = 0x200
+FONT_START = 0x50
+DISPLAY_WIDTH = 64
+DISPLAY_HEIGHT = 32
 
 class Chip8:
-    def __init__(self):
-        self.memory = bytearray(4096)
+    def __init__(self,mode: Optional[str] = "orignal"):
+        self.memory = bytearray(MEMORY_SIZE)
         self.V = [0]*16
         self.I = 0
-        self.pc = 0x200
-        self.rom_start = 0x200
+        self.pc = ROM_START
         self.stack = deque()
-        self.display = [[0]* 64 for _ in range(32)]
+        self.display = [[0]* DISPLAY_WIDTH for _ in range(DISPLAY_HEIGHT)]
         self.keys = [0] * 16
         self.delay_timer = 0
         self.sound_timer = 0
         self.rom_len = 0
         self.load_font()
+        self.mode = mode
         
 
     def load_font(self):
-        address = 0x50
+        address = FONT_START
         for font in FONT_DATA:
             self.memory[address] = font
             address+=1
@@ -29,18 +38,17 @@ class Chip8:
         with open(file_name,"rb") as file:
             binary_data = file.read()
 
-        idx = self.rom_start
+        idx = ROM_START
         self.rom_len = len(binary_data)
         for data in binary_data:
             self.memory[idx] = data
             idx+=1
 
     def fetch(self):
-        #data == opcode
-        data = (self.memory[self.pc]<<8) | self.memory[self.pc+1]
-        #print(hex(self.pc),hex(data))
+        opcode = (self.memory[self.pc]<<8) | self.memory[self.pc+1]
+        logger.debug("PC=%04X OPCODE=%04X", self.pc, opcode)
         self.pc+=2
-        return data
+        return opcode
 
     def decode(self,data):
         instruction = (data>>12)&0xF
@@ -59,9 +67,13 @@ class Chip8:
         if self.delay_timer>0:
             self.delay_timer-=1
 
-    def execute(self):
-        data = self.fetch()
-        instruction, X, NN, NNN, Y, N = self.decode(data)
+    def cycle(self):
+        opcode = self.fetch()
+        decoded_values = self.decode(opcode)
+        self.execute(opcode,decoded_values)
+
+    def execute(self, opcode, decoded_values):
+        instruction, X, NN, NNN, Y, N = decoded_values
 
         if instruction == 0x6:
             self.V[X] = NN
@@ -102,78 +114,16 @@ class Chip8:
             self.display = [[0] * 64 for _ in range(32)]
 
         elif instruction == 0x8:
-            if N == 0x0:
-                self.V[X] = self.V[Y]
-
-            elif N == 0x1:
-                self.V[X] = self.V[X] | self.V[Y]
-
-            elif N == 0x2:
-                self.V[X] = self.V[X] & self.V[Y]
-
-            elif N == 0x3:
-                self.V[X] = self.V[X] ^ self.V[Y]
-
-            elif N == 0x4:
-                total = self.V[X] + self.V[Y]
-                if total > 0xFF:
-                    self.V[0xF] = 1
-                else:
-                    self.V[0XF] = 0
-
-                self.V[X] = total & 0xFF
-
-            elif N == 0x5:
-                total = self.V[X] - self.V[Y]
-                if total< 0x0:
-                    self.V[0xF] = 0
-                else:
-                    self.V[0xF] = 1
-
-                self.V[X] = total & 0xFF
-
-            elif N == 0x6:
-                self.V[0xF] = self.V[X] & 0x1
-                self.V[X] = self.V[X] >> 1
-
-            elif N == 0x7:
-                total = self.V[Y] - self.V[X]
-                if total< 0x0:
-                    self.V[0xF] = 0
-                else:
-                    self.V[0xF] = 1
-
-                self.V[X] = total & 0xFF
-
-            elif N == 0xE:
-                self.V[0xF] = self.V[X]>>7
-                self.V[X] = (self.V[X] << 1) & 0xFF
+            self.handle_8xy(N,X,Y)
 
         elif instruction == 0xB:
             self.pc = NNN + self.V[0]
 
-
         elif instruction == 0xC:
             self.V[X] = random.randint(0,255) & NN
 
-
         elif instruction == 0xD:
-            original_x = self.V[X]
-            original_y = self.V[Y]
-            self.V[0xF] = 0
-            for i in range(N):
-                start_x = original_x
-                start_y = original_y + i
-                current = self.memory[self.I + i]
-                for j in range(7,-1,-1):
-                    offset = 7 - j
-                    current_bit = (current>>j) & 0x1
-                    start_y_mod = start_y%32
-                    start_x_mod = (start_x + offset)%64
-                    if current_bit == 1 and self.display[start_y_mod][start_x_mod] == 1:
-                        self.V[0xF] = 1
-
-                    self.display[start_y_mod][start_x_mod] ^= current_bit
+            self.handle_draw(N,X,Y)
 
         elif instruction == 0xE:
             if NN == 0x9E:
@@ -181,70 +131,136 @@ class Chip8:
                     self.pc+=2
 
             elif NN == 0xA1:
-                if not self.keys[self.V[X]] == False:
+                if not self.keys[self.V[X]]:
                     self.pc+=2
 
         elif instruction == 0xF:
-            if NN == 0x07:
-                self.V[X] = self.delay_timer
+            self.handle_fx(NN,X)
 
-            elif NN == 0x15:
-                self.delay_timer = self.V[X]
+    def handle_8xy(self,N,X,Y):
+        if N == 0x0:
+            self.V[X] = self.V[Y]
 
-            elif NN == 0x15:
-                self.delay_timer = self.V[X]
+        elif N == 0x1:
+            self.V[X] = self.V[X] | self.V[Y]
 
-            elif NN == 0x18:
-                self.sound_timer = self.V[X]
+        elif N == 0x2:
+            self.V[X] = self.V[X] & self.V[Y]
 
-            elif NN == 0x1E:
-                self.I += self.V[X]
+        elif N == 0x3:
+            self.V[X] = self.V[X] ^ self.V[Y]
 
-            elif NN == 0x29:
-                self.I = 0x50 + self.V[X]*5
+        elif N == 0x4:
+            total = self.V[X] + self.V[Y]
+            if total > 0xFF:
+                self.V[0xF] = 1
+            else:
+                self.V[0XF] = 0
 
-            elif NN == 0x33:
-                number = self.V[X]
-                self.memory[self.I] = number//100
-                self.memory[self.I + 1] = (number%100)//10
-                self.memory[self.I + 2] = number%10
+            self.V[X] = total & 0xFF
 
-            elif NN == 0x55:
-                for i in range(0,X+1):
-                    self.memory[self.I+i] = self.V[i]
+        elif N == 0x5:
+            total = self.V[X] - self.V[Y]
+            if total< 0x0:
+                self.V[0xF] = 0
+            else:
+                self.V[0xF] = 1
 
-            elif NN == 0x65:
-                for i in range(0,X+1):
-                    self.V[i] = self.memory[self.I+i]
+            self.V[X] = total & 0xFF
 
-            elif NN == 0x0A:
-                key_pressed = False
-                for idx,key in enumerate(self.keys):
-                    if key == True:
-                        key_pressed = True
-                        self.V[X] = idx
-                        break
-                if not key_pressed:
-                    self.pc-=2
+        elif N == 0x6:
+            if self.mode == "original":
+                self.V[X] = self.V[Y]
+            self.V[0xF] = self.V[X] & 0x1
+            self.V[X] = self.V[X] >> 1
+
+        elif N == 0x7:
+            total = self.V[Y] - self.V[X]
+            if total< 0x0:
+                self.V[0xF] = 0
+            else:
+                self.V[0xF] = 1
+
+            self.V[X] = total & 0xFF
+
+        elif N == 0xE:
+            if self.mode == "original":
+                self.V[X] = self.V[Y]
+            self.V[0xF] = self.V[X]>>7
+            self.V[X] = (self.V[X] << 1) & 0xFF
+
+        else:
+            raise ValueError(f"Unknown 8XY opcode ending: {N:X}")
 
 
-c = Chip8()
-c.load_rom_file("flightrunner.ch8")
+    def handle_fx(self,NN,X):
+        if NN == 0x07:
+            self.V[X] = self.delay_timer
 
-start_time_timer = time.perf_counter()
-start_time_cpu = time.perf_counter()
-FRAME_RATE = 1.0 / 60.0
-CPU_RATE = 1.0 / 700.0
+        elif NN == 0x15:
+            self.delay_timer = self.V[X]
 
-while True:
-    now = time.perf_counter()
-    
-    if now - start_time_cpu >= CPU_RATE:
-        c.execute()
-        start_time_cpu += CPU_RATE
-        
-    if now - start_time_timer >= FRAME_RATE:
-        c.update_timer()
-        start_time_timer += FRAME_RATE
+        elif NN == 0x15:
+            self.delay_timer = self.V[X]
+
+        elif NN == 0x18:
+            self.sound_timer = self.V[X]
+
+        elif NN == 0x1E:
+            self.I += self.V[X]
+
+        elif NN == 0x29:
+            self.I = 0x50 + self.V[X]*5
+
+        elif NN == 0x33:
+            number = self.V[X]
+            self.memory[self.I] = number//100
+            self.memory[self.I + 1] = (number%100)//10
+            self.memory[self.I + 2] = number%10
+
+        elif NN == 0x55:
+            for i in range(0,X+1):
+                self.memory[self.I+i] = self.V[i]
+
+            if self.mode == "original":
+                self.I += ( X + 1)
+
+        elif NN == 0x65:
+            for i in range(0,X+1):
+                self.V[i] = self.memory[self.I+i]
+
+            if self.mode == "original":
+                self.I += ( X + 1)
+
+        elif NN == 0x0A:
+            key_pressed = False
+            for idx,key in enumerate(self.keys):
+                if key:
+                    key_pressed = True
+                    self.V[X] = idx
+                    break
+            if not key_pressed:
+                self.pc-=2
+
+        else:
+            raise ValueError(f"Unknown 8XY opcode ending: {NN:X}")
+
+    def handle_draw(self,N,X,Y):
+        original_x = self.V[X]
+        original_y = self.V[Y]
+        self.V[0xF] = 0
+        for i in range(N):
+            start_x = original_x
+            start_y = original_y + i
+            current = self.memory[self.I + i]
+            for j in range(7,-1,-1):
+                offset = 7 - j
+                current_bit = (current>>j) & 0x1
+                start_y_mod = start_y%32
+                start_x_mod = (start_x + offset)%64
+                if current_bit == 1 and self.display[start_y_mod][start_x_mod] == 1:
+                    self.V[0xF] = 1
+
+                self.display[start_y_mod][start_x_mod] ^= current_bit
 
 
