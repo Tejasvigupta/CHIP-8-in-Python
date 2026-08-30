@@ -6,6 +6,8 @@ import logging
 import argparse
 
 logging.basicConfig(level=logging.DEBUG)
+logger = logging.getLogger(__name__)
+
 
 parser = argparse.ArgumentParser(description="CHIP-8 Emulator")
 parser.add_argument("rom", help="Path to the CHIP-8 ROM file")
@@ -25,14 +27,14 @@ parser.add_argument(
 
 args = parser.parse_args()
 
-chip8 = Chip8()
+chip8 = Chip8(mode="original")
 chip8.load_rom_file(args.rom)
 
 pygame.init()
 
 SCALE = 20
 TIMER_RATE = 1.0 / 60.0
-CPU_RATE = 1.0 / 700.0
+CPU_RATE = 1.0 / 420.0
 SOUND_PLAYING = False
 
 beep_sound = pygame.mixer.Sound("beep.wav")
@@ -41,7 +43,7 @@ screen = pygame.display.set_mode((64*SCALE, 32*SCALE))
 running = True
 start_time_timer = time.perf_counter()
 start_time_cpu = time.perf_counter()
-
+clock = pygame.time.Clock()
 
 while running:
     for event in pygame.event.get():
@@ -84,5 +86,6 @@ while running:
 
 
     pygame.display.flip()
+    clock.tick(60)
 
 pygame.quit()

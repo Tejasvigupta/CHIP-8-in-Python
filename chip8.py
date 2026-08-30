@@ -13,7 +13,7 @@ DISPLAY_WIDTH = 64
 DISPLAY_HEIGHT = 32
 
 class Chip8:
-    def __init__(self,mode: Optional[str] = "orignal"):
+    def __init__(self,mode: Optional[str] = "original"):
         self.memory = bytearray(MEMORY_SIZE)
         self.V = [0]*16
         self.I = 0
