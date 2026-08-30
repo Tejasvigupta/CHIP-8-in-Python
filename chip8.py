@@ -1,8 +1,9 @@
-from collections import deque
-import random
-from font_data import FONT_DATA
 import logging
+import random
+from collections import deque
 from typing import Optional
+
+from font_data import FONT_DATA
 
 logger = logging.getLogger(__name__)
 
@@ -11,6 +12,7 @@ ROM_START = 0x200
 FONT_START = 0x50
 DISPLAY_WIDTH = 64
 DISPLAY_HEIGHT = 32
+MAX_ROM_SIZE = MEMORY_SIZE - ROM_START 
 
 class Chip8:
     def __init__(self,mode: Optional[str] = "original"):
@@ -40,6 +42,11 @@ class Chip8:
 
         idx = ROM_START
         self.rom_len = len(binary_data)
+        if self.rom_len>MAX_ROM_SIZE:
+            raise ValueError(
+            f"ROM is too large: {len(binary_data)} bytes; "
+            f"maximum is {MAX_ROM_SIZE} bytes"
+        )
         for data in binary_data:
             self.memory[idx] = data
             idx+=1
@@ -130,8 +137,7 @@ class Chip8:
                 if self.keys[self.V[X]]:
                     self.pc+=2
 
-            elif NN == 0xA1:
-                if not self.keys[self.V[X]]:
+            elif NN == 0xA1 and not self.keys[self.V[X]]:
                     self.pc+=2
 
         elif instruction == 0xF:
@@ -200,9 +206,6 @@ class Chip8:
         elif NN == 0x15:
             self.delay_timer = self.V[X]
 
-        elif NN == 0x15:
-            self.delay_timer = self.V[X]
-
         elif NN == 0x18:
             self.sound_timer = self.V[X]
 
@@ -219,14 +222,14 @@ class Chip8:
             self.memory[self.I + 2] = number%10
 
         elif NN == 0x55:
-            for i in range(0,X+1):
+            for i in range(X+1):
                 self.memory[self.I+i] = self.V[i]
 
             if self.mode == "original":
                 self.I += ( X + 1)
 
         elif NN == 0x65:
-            for i in range(0,X+1):
+            for i in range(X+1):
                 self.V[i] = self.memory[self.I+i]
 
             if self.mode == "original":
